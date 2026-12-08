@@ -1,6 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Text;
 using YukkuriMovieMaker.Plugin.Voice;
 
 namespace NesoraFuruYMM4Bridge
@@ -10,6 +8,9 @@ namespace NesoraFuruYMM4Bridge
         //同時実行数に制限のあるAPIを使用する場合はsemaphoreを使って同時実行数を制御する必要がある。
         //他の話者も含めて同時実行数を制限するため、staticにする。
         static readonly SemaphoreSlim semaphore = new(1);
+        private readonly NesoraFuruInstallation installation;
+        private readonly string voicePath;
+        private readonly string? legacyId;
 
         /// <summary>
         /// 音声合成エンジンの名前（表示用）
@@ -19,7 +20,7 @@ namespace NesoraFuruYMM4Bridge
         /// <summary>
         /// 話者の名前（表示用）
         /// </summary>
-        public string SpeakerName => ID;
+        public string SpeakerName { get; }
 
         /// <summary>
         /// 音声合成エンジンの識別子。他のプラグインと重複しないようにする。
@@ -41,7 +42,7 @@ namespace NesoraFuruYMM4Bridge
         /// <summary>
         /// サポートしているセリフの形式（英語のみ、AquesTalk形式のみ等）
         /// </summary>
-        public SupportedTextFormat Format => SupportedTextFormat.Text;
+        public SupportedTextFormat Format { get; }
 
         /// <summary>
         /// 音声合成前に利用規約に同意する必要がある場合はここにインスタンスを設定する
@@ -53,7 +54,24 @@ namespace NesoraFuruYMM4Bridge
         /// </summary>
         public IVoiceResource? Resource => null;
 
-        public NesoraFuruVoiceSpeaker(string speaker) => ID = speaker;
+        internal NesoraFuruVoiceSpeaker(NesoraFuruInstallation installation, string voicePath,
+            string folderName, string name, bool useAquesTalk)
+        {
+            this.installation = installation;
+            this.voicePath = voicePath;
+            Format = useAquesTalk ? SupportedTextFormat.Yukkuri : SupportedTextFormat.Text;
+            ID = useAquesTalk ? $"aques:{folderName}" : $"voice:{folderName}";
+            SpeakerName = useAquesTalk ? $"{name} (AquesTalk記法)" : name;
+
+            // 旧プラグインで保存したプロジェクトの話者IDに対応する。
+            if (!useAquesTalk)
+                legacyId = folderName switch
+                {
+                    "Nesora Furu" => "音諳ふる",
+                    "Nesora Shion" => "音諳詞音",
+                    _ => null,
+                };
+        }
 
         /// <summary>
         /// APIとIDがこの話者と一致するかどうか。
@@ -70,7 +88,7 @@ namespace NesoraFuruYMM4Bridge
         /// <returns>一致したらtrue</returns>
         public bool IsMatch(string api, string id)
         {
-            return api == API && id == ID;
+            return api == API && (id == ID || id == legacyId);
         }
 
         /// <summary>
@@ -124,7 +142,11 @@ namespace NesoraFuruYMM4Bridge
             await semaphore.WaitAsync();
             try
             {
-                await Task.Run(() => NesoraFuruBridge.SynthesizeWav(text, filePath));
+                var useAquesTalk = Format == SupportedTextFormat.Yukkuri;
+                // YMM4は疑問符を半角で渡し、音諳の記法では全角を使う。
+                var script = useAquesTalk ? text.Replace('?', '？') : text;
+                await Task.Run(() => NesoraFuruBridge.SynthesizeWav(
+                    installation, voicePath, script, filePath, useAquesTalk));
             }
             finally
             {

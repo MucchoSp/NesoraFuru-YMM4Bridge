@@ -1,44 +1,36 @@
-using System.IO;
 using System.Runtime.InteropServices;
 
 namespace NesoraFuruYMM4Bridge
 {
     internal static class NesoraFuruBridge
     {
-        private const string LibraryName = "NesoraFuruLib";
-        private static readonly string PluginDirectory =
-            Path.GetDirectoryName(typeof(NesoraFuruBridge).Assembly.Location)!;
-
-        static NesoraFuruBridge()
-        {
-            NativeLibrary.SetDllImportResolver(typeof(NesoraFuruBridge).Assembly,
-                (name, assembly, searchPath) => name == LibraryName
-                    ? NativeLibrary.Load(Path.Combine(PluginDirectory, "lib", LibraryName + ".dll"))
-                    : IntPtr.Zero);
-        }
-
-        [DllImport(LibraryName, EntryPoint = "nesora_synthesize_wav",
-            CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        private static extern IntPtr SynthesizeWavNative(
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate IntPtr SynthesizeWavNative(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string dictionary,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string model,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string json,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string text,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string wav);
 
-        public static void SynthesizeWav(string text, string filePath)
+        public static void SynthesizeWav(NesoraFuruInstallation installation, string voicePath,
+            string text, string filePath, bool useAquesTalk)
         {
-            var resources = Path.Combine(PluginDirectory, "resources");
-            var model = Path.Combine(resources, "voices", "mei_normal.htsvoice");
-            if (!File.Exists(model))
-                model = Path.Combine(resources, "mei_normal.htsvoice");
+            var library = NativeLibrary.Load(installation.LibraryPath);
+            try
+            {
+                var exportName = useAquesTalk ? "nesora_synthesize_wav_aques" : "nesora_synthesize_wav";
+                if (!NativeLibrary.TryGetExport(library, exportName, out var export))
+                    throw new EntryPointNotFoundException($"音諳本体のDLLに {exportName} がありません。{installation.LibraryPath}");
 
-            var error = SynthesizeWavNative(
-                Path.Combine(resources, "open_jtalk_dic_utf_8-1.11"),
-                model, Path.Combine(PluginDirectory, "voice", "NesoraFuru.json"),
-                text, filePath);
-            if (error != IntPtr.Zero)
-                throw new InvalidOperationException($"音諳ふるの音声合成に失敗しました。{Marshal.PtrToStringUTF8(error)}");
+                var synthesize = Marshal.GetDelegateForFunctionPointer<SynthesizeWavNative>(export);
+                var error = synthesize(installation.DictionaryPath, installation.ModelPath, voicePath, text, filePath);
+                if (error != IntPtr.Zero)
+                    throw new InvalidOperationException($"音諳ふるの音声合成に失敗しました。{Marshal.PtrToStringUTF8(error)}");
+            }
+            finally
+            {
+                NativeLibrary.Free(library);
+            }
         }
     }
 }
